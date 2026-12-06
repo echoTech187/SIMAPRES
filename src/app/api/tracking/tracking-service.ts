@@ -86,7 +86,13 @@ async function loadTrackingData(
   const compId = first.id;
 
   // 2. Chat, fallback audit log, catatan penyelesaian, ulasan warga, dan log disposisi lintas wilayah diambil paralel
-  const [rawChats, legacyChatLogs, finishLogs, citizenReviewRows, transferLogs] = await Promise.all([
+  const [rawEvidences, rawChats, legacyChatLogs, finishLogs, citizenReviewRows, transferLogs] = await Promise.all([
+    prisma.$queryRaw<any[]>`
+      SELECT id, incident_phase, file_url, caption, watermark_text, exif_lat, exif_lng, uploaded_at
+      FROM complaint_evidences
+      WHERE complaint_id = ${compId}
+      ORDER BY id ASC
+    `.catch(() => [] as any[]),
     prisma
       .$queryRawUnsafe<any[]>(
         `SELECT id, sender_role, sender_name, officer_nrp, message_text, created_at
@@ -178,6 +184,41 @@ async function loadTrackingData(
   const citizenRating = reviewRow ? Number(reviewRow.star_rating) : null;
   const citizenTags = reviewRow?.feedback_tags || null;
   const citizenReview = reviewRow?.review_text || null;
+
+  // 2d. Bukti Foto Penanganan & Laporan Awal
+  const evidences = Array.isArray(rawEvidences)
+    ? rawEvidences
+        .filter((e: any) => Boolean(e?.file_url))
+        .map((e: any) => ({
+          id: e.id !== undefined && e.id !== null ? String(e.id) : undefined,
+          incident_phase: String(e.incident_phase || ''),
+          file_url: String(e.file_url),
+          caption: e.caption ? String(e.caption) : null,
+          watermark_text: e.watermark_text ? String(e.watermark_text) : null,
+          exif_lat: e.exif_lat !== null && e.exif_lat !== undefined ? Number(e.exif_lat) : null,
+          exif_lng: e.exif_lng !== null && e.exif_lng !== undefined ? Number(e.exif_lng) : null,
+          uploaded_at: e.uploaded_at ? new Date(e.uploaded_at).toISOString() : null,
+        }))
+    : [];
+
+  const findPhaseUrl = (phases: string[]): string | null => {
+    for (let i = evidences.length - 1; i >= 0; i--) {
+      if (phases.includes(evidences[i].incident_phase)) {
+        return evidences[i].file_url;
+      }
+    }
+    return null;
+  };
+
+  const fotoBuktiUrl = findPhaseUrl(['LAPORAN_AWAL']);
+  const fotoTindakan = findPhaseUrl(['TIBA_TKP', 'PENANGANAN', 'OFFICER_ARRIVED']);
+  const fotoSelesai = findPhaseUrl([
+    'SELESAI',
+    'SELESAI_KONDUSIF',
+    'REPORT_SUBMITTED',
+    'COMPLAINT_COMPLETED',
+    'RESOLVED_AT_OPERATOR_DESK',
+  ]);
 
   // 3. Assemble Dispatches
   const dispatchesMap = new Map<string, any>();
@@ -353,6 +394,10 @@ async function loadTrackingData(
       first.resolution_document_key === 'KONSULTASI_SELESAI' ||
       (first.status === 'SELESAI' && (!sortedDispatches || sortedDispatches.length === 0))
     ),
+    fotoBuktiUrl,
+    fotoTindakan,
+    fotoSelesai,
+    evidences,
     dispatches: sortedDispatches,
     timelines: [],
     complaintLogs: [],

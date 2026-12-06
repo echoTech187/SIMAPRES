@@ -1877,6 +1877,8 @@ export default function TabProfilPersonil({
                   (e: any) =>
                     e.incident_phase === 'SELESAI_KONDUSIF' ||
                     e.incident_phase === 'SELESAI' ||
+                    e.incident_phase === 'REPORT_SUBMITTED' ||
+                    e.incident_phase === 'COMPLAINT_COMPLETED' ||
                     (e.caption || '').toLowerCase().includes('selesai') ||
                     (e.caption || '').toLowerCase().includes('kondusif')
                 )?.file_url;

@@ -50,6 +50,7 @@ function CompletedIndependentView({
 }: any) {
   const [hoverRatings, setHoverRatings] = useState<Record<string, number>>({});
   const [showMapPreview, setShowMapPreview] = useState(false);
+  const [zoomedEvidenceUrl, setZoomedEvidenceUrl] = useState<string | null>(null);
 
   const cleanTiket = (nomorTiket || complaint?.nomorTiket || '').replace(/^#/, '');
   const catatanFinal =
@@ -57,6 +58,26 @@ function CompletedIndependentView({
     complaint?.catatan_selesai ||
     complaint?.catatanTindakan ||
     'Situasi TKP telah aman dan kondusif.';
+
+  const handlingEvidences = useMemo(() => {
+    const rawList: any[] = Array.isArray(complaint?.evidences) ? complaint.evidences : [];
+    const officerItems = rawList.filter((ev: any) => ev?.file_url && ev?.incident_phase !== 'LAPORAN_AWAL');
+    if (officerItems.length > 0) return officerItems;
+
+    const fallbackUrl = complaint?.fotoSelesai || complaint?.fotoTindakan || null;
+    if (fallbackUrl) {
+      return [
+        {
+          id: 'fallback-handling',
+          incident_phase: 'SELESAI',
+          file_url: fallbackUrl,
+          caption: catatanFinal,
+          watermark_text: 'Dokumentasi Penanganan Petugas 110',
+        },
+      ];
+    }
+    return [];
+  }, [complaint?.evidences, complaint?.fotoSelesai, complaint?.fotoTindakan, catatanFinal]);
 
   const formattedWaktuLaporan = useMemo(() => {
     return formatIncidentDateTime(complaint?.waktuLaporan || complaint?.createdAt).full;
@@ -175,6 +196,45 @@ function CompletedIndependentView({
           <div className="text-xs sm:text-sm text-slate-100 leading-relaxed font-medium bg-black/45 rounded-xl p-3 sm:p-3.5 border-l-4 border-amber-400 whitespace-pre-wrap break-words shadow-inner">
             "{catatanFinal}"
           </div>
+
+          {handlingEvidences.length > 0 && (
+            <div className="mt-4 pt-3.5 border-t border-amber-500/20 space-y-2.5">
+              <div className="text-[11px] font-black uppercase tracking-wider text-emerald-300 flex items-center justify-between gap-2">
+                <span>📸 Bukti Penanganan Lapangan ({handlingEvidences.length})</span>
+                <span className="text-[10px] font-semibold text-slate-400 normal-case">Ketuk foto untuk memperbesar</span>
+              </div>
+              <div className={`grid gap-3 ${handlingEvidences.length > 1 ? 'grid-cols-1 sm:grid-cols-2' : 'grid-cols-1'}`}>
+                {handlingEvidences.map((ev: any, idx: number) => (
+                  <div
+                    key={ev.id || idx}
+                    onClick={() => setZoomedEvidenceUrl(ev.file_url)}
+                    className="group rounded-xl overflow-hidden bg-black/50 border border-emerald-500/30 hover:border-amber-400/60 transition-all cursor-pointer shadow-md"
+                  >
+                    <div className="relative w-full h-48 sm:h-52 bg-slate-950 overflow-hidden">
+                      <img
+                        src={ev.file_url}
+                        alt={ev.caption || 'Bukti Penanganan Petugas'}
+                        className="w-full h-full object-cover group-hover:scale-[1.02] transition-transform duration-200"
+                      />
+                      <span className="absolute top-2 left-2 px-2 py-0.5 rounded-md bg-emerald-600/90 text-[10px] font-black text-white shadow">
+                        TERVERIFIKASI
+                      </span>
+                    </div>
+                    {(ev.caption || ev.watermark_text) && (
+                      <div className="p-2.5 space-y-1">
+                        {ev.caption && (
+                          <div className="text-xs font-semibold text-slate-100 line-clamp-2">{ev.caption}</div>
+                        )}
+                        {ev.watermark_text && (
+                          <div className="text-[10px] text-slate-400 truncate">📍 {ev.watermark_text}</div>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
         </div>
 
         {/* Officer in Charge Card */}
@@ -439,6 +499,31 @@ function CompletedIndependentView({
           </a>
         </div>
       </main>
+
+      {zoomedEvidenceUrl && (
+        <div
+          onClick={() => setZoomedEvidenceUrl(null)}
+          className="fixed inset-0 z-50 bg-black/90 backdrop-blur-sm flex items-center justify-center p-4"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="relative max-w-2xl w-full rounded-2xl overflow-hidden border border-amber-500/40 bg-[#0F1118] shadow-2xl"
+          >
+            <button
+              type="button"
+              onClick={() => setZoomedEvidenceUrl(null)}
+              className="absolute top-3 right-3 z-10 px-3 py-1.5 rounded-lg bg-black/75 text-white text-xs font-bold border border-white/20 hover:bg-black cursor-pointer"
+            >
+              ✕ Tutup
+            </button>
+            <img
+              src={zoomedEvidenceUrl}
+              alt="Bukti Penanganan Lapangan"
+              className="w-full max-h-[80dvh] object-contain bg-black"
+            />
+          </div>
+        </div>
+      )}
     </div>
   );
 }

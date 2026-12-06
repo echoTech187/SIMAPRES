@@ -9,7 +9,6 @@ import {
   createComplaintAndBroadcastAction,
   createComplaintAndResolveAtOperatorDeskAction,
   resolveQueuedComplaintAtOperatorDeskAction,
-  sendWhatsAppNotificationAction,
   transferComplaintCrossJurisdictionAction,
 } from '@/app/actions/complaint.actions';
 import { PawasTab } from '../types';

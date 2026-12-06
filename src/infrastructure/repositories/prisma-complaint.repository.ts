@@ -166,7 +166,15 @@ export class PrismaComplaintRepository implements IComplaintRepository {
     const logSelesai = (record.complaint_logs || [])
       .slice()
       .reverse()
-      .find((l: any) => l.notes && (l.action?.includes('Selesai') || l.action?.includes('BAP')));
+      .find(
+        (l: any) =>
+          l.notes &&
+          (l.action?.includes('Selesai') ||
+            l.action?.includes('BAP') ||
+            l.action === 'REPORT_SUBMITTED' ||
+            l.action === 'COMPLAINT_COMPLETED' ||
+            l.action === 'RESOLVED_AT_OPERATOR_DESK')
+      );
     const catatanSelesai = logSelesai?.notes?.replace(/^Catatan:\s*/i, '') || null;
 
     // 7. Waktu & Koordinat Operasional
@@ -287,7 +295,7 @@ export class PrismaComplaintRepository implements IComplaintRepository {
       });
     }
 
-  private mapRawRowToEntity(r: any): ComplaintEntity {
+  private mapRawRowToEntity(r: any, rowEvidences?: any[]): ComplaintEntity {
     let cLogs: any[] = [];
     if (r.logs_json) {
       try {
@@ -328,7 +336,18 @@ export class PrismaComplaintRepository implements IComplaintRepository {
     const logTindakan = cLogs.slice().reverse().find((l: any) => l.notes && (l.action?.includes('Tindakan') || l.action?.includes('TKP')));
     const catatanTindakan = logTindakan?.notes?.replace(/^Catatan:\s*/i, '') || null;
 
-    const logSelesai = cLogs.slice().reverse().find((l: any) => l.notes && (l.action?.includes('Selesai') || l.action?.includes('BAP')));
+    const logSelesai = cLogs
+      .slice()
+      .reverse()
+      .find(
+        (l: any) =>
+          l.notes &&
+          (l.action?.includes('Selesai') ||
+            l.action?.includes('BAP') ||
+            l.action === 'REPORT_SUBMITTED' ||
+            l.action === 'COMPLAINT_COMPLETED' ||
+            l.action === 'RESOLVED_AT_OPERATOR_DESK')
+      );
     const catatanSelesai = logSelesai?.notes?.replace(/^Catatan:\s*/i, '') || null;
 
     const waktuMeluncur = r.departed_at ? new Date(r.departed_at).toISOString() : null;
@@ -428,7 +447,10 @@ export class PrismaComplaintRepository implements IComplaintRepository {
         } : null,
       }] : [],
       complaintLogs: cLogs,
-      evidences: r.foto_bukti_url ? [{ id: 1, incident_phase: 'LAPORAN_AWAL', file_url: r.foto_bukti_url }] : [],
+      evidences:
+        Array.isArray(rowEvidences) && rowEvidences.length > 0
+          ? rowEvidences
+          : (r.foto_bukti_url ? [{ id: 1, incident_phase: 'LAPORAN_AWAL', file_url: r.foto_bukti_url }] : []),
       citizenReviewRel: r.citizen_rating ? { star_rating: r.citizen_rating, review_text: r.citizen_review } : null,
       stationId: r.station_id,
       station: r.station_id ? { id: r.station_id, station_name: r.station_name, station_code: r.station_code, station_level: r.station_level } : null,
@@ -557,7 +579,24 @@ export class PrismaComplaintRepository implements IComplaintRepository {
     `;
 
     const rows: any[] = await prisma.$queryRaw(query);
-    return rows.map((r) => this.mapRawRowToEntity(r));
+    if (rows.length === 0) return [];
+
+    const evidencesByComplaint = new Map<string, any[]>();
+    try {
+      const complaintIds = rows.map((r) => BigInt(r.id));
+      const allEvs = await prisma.complaintEvidence.findMany({
+        where: { complaint_id: { in: complaintIds } },
+        orderBy: { id: 'asc' },
+      });
+      for (const ev of allEvs) {
+        const key = String(ev.complaint_id);
+        const bucket = evidencesByComplaint.get(key) || [];
+        bucket.push(ev);
+        evidencesByComplaint.set(key, bucket);
+      }
+    } catch (_) {}
+
+    return rows.map((r) => this.mapRawRowToEntity(r, evidencesByComplaint.get(String(r.id))));
   }
 
   async findById(id: bigint): Promise<ComplaintEntity | null> {
@@ -1392,10 +1431,17 @@ export class PrismaComplaintRepository implements IComplaintRepository {
 
           // 3.3 Simpan foto bukti ke tabel terstruktur complaint_evidences (Atomik dalam Transaksi)
           if (photoPayload) {
+            const matchingExplicit = Array.isArray(data.evidences)
+              ? (data.evidences as any[]).find(
+                  (ev) => String(ev?.file_url || ev?.fileUrl || '') === photoPayload && ev?.incident_phase
+                )
+              : null;
+            const resolvedPhase = String(matchingExplicit?.incident_phase || auditAction || 'TIBA_TKP').slice(0, 50);
+
             await tx.complaintEvidence.create({
               data: {
                 complaint_id: complaintId,
-                incident_phase: (auditAction || 'TIBA_TKP').slice(0, 50),
+                incident_phase: resolvedPhase,
                 file_url: photoPayload,
                 caption: (latestTimeline.catatan || latestTimeline.tahapTitle || 'Foto Dokumentasi Personil Lapangan').slice(0, 255),
                 watermark_text: (latestTimeline.photoAddress || 'Watermark SIMAPRES 110').slice(0, 255),

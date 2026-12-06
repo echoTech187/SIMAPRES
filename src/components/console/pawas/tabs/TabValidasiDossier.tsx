@@ -1195,6 +1195,8 @@ export const TabValidasiDossier: React.FC<TabValidasiDossierProps> = ({
                 (e: PawasEvidenceItem) =>
                   e.incident_phase === 'SELESAI_KONDUSIF' ||
                   e.incident_phase === 'SELESAI' ||
+                  e.incident_phase === 'REPORT_SUBMITTED' ||
+                  e.incident_phase === 'COMPLAINT_COMPLETED' ||
                   (e.caption || '').toLowerCase().includes('selesai') ||
                   (e.caption || '').toLowerCase().includes('bap') ||
                   (e.caption || '').toLowerCase().includes('mediasi') ||

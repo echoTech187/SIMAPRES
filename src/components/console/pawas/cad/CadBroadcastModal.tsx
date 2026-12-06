@@ -2,7 +2,7 @@
 
 import React from 'react';
 import { createPortal } from 'react-dom';
-import { sendWhatsAppNotificationAction } from '@/app/actions/complaint.actions';
+import { formatClientActionError, handleServerActionSkew } from '@/lib/server-action-guard';
 
 export interface CadBroadcastModalProps {
   broadcastModalData: any;
@@ -239,14 +239,22 @@ export const CadBroadcastModal: React.FC<CadBroadcastModalProps> = ({
                         setIsSendingWa(true);
                         setWaSendResult(null);
                         try {
-                          const res = await sendWhatsAppNotificationAction({
-                            nomorTiket: ticketNo,
-                            pelaporNama: broadcastModalData.pelaporNama,
-                            pelaporHp: cleanPhone,
-                            jenisKejadian: broadcastModalData.jenisKejadian,
-                            tkpAlamatTeks: broadcastModalData.tkpAlamatTeks,
-                            complaintId: broadcastModalData.id,
+                          const httpRes = await fetch('/api/whatsapp/send-ticket', {
+                            method: 'POST',
+                            headers: { 'Content-Type': 'application/json' },
+                            body: JSON.stringify({
+                              nomorTiket: ticketNo,
+                              pelaporNama: broadcastModalData.pelaporNama,
+                              pelaporHp: cleanPhone,
+                              jenisKejadian: broadcastModalData.jenisKejadian,
+                              tkpAlamatTeks: broadcastModalData.tkpAlamatTeks,
+                              complaintId: broadcastModalData.id,
+                            }),
                           });
+                          const res = await httpRes.json().catch(() => ({
+                            success: false,
+                            error: `Gagal menghubungi server (${httpRes.status})`,
+                          }));
                           if (res.success) {
                             setWaSendResult({ success: true, text: res.statusText || 'Pesan berhasil dikirim via WhatsApp!' });
                             showFriendlyToast('success', 'WhatsApp Terkirim', `Notifikasi tiket ${ticketNo} telah dikirim ke nomor warga.`);
@@ -255,7 +263,8 @@ export const CadBroadcastModal: React.FC<CadBroadcastModalProps> = ({
                             showFriendlyToast('error', 'Gagal Kirim WhatsApp', res.error || 'Terjadi kendala pengiriman.');
                           }
                         } catch (e: any) {
-                          setWaSendResult({ success: false, text: e.message || 'Kendala koneksi' });
+                          handleServerActionSkew(e);
+                          setWaSendResult({ success: false, text: formatClientActionError(e, 'Kendala koneksi') });
                         } finally {
                           setIsSendingWa(false);
                         }
