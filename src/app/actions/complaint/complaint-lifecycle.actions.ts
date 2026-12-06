@@ -54,16 +54,28 @@ export async function fieldStepAction(input: {
   try {
     let resolvedOfficerId = BigInt(input.officerId);
     try {
-      const po = await prisma.policeOfficer.findFirst({
-        where: {
-          OR: [
-            { id: resolvedOfficerId },
-            { user_id: resolvedOfficerId },
-            ...(auth.user?.identifier ? [{ nrp: auth.user.identifier }] : []),
-          ],
-        },
-        select: { id: true },
-      });
+      let po: { id: bigint } | null = null;
+      // 1. Jika caller adalah PERSONIL terautentikasi, NRP sesi adalah identitas otoritatif
+      if (auth.user?.role === 'PERSONIL' && auth.user?.identifier) {
+        po = await prisma.policeOfficer.findUnique({
+          where: { nrp: auth.user.identifier },
+          select: { id: true },
+        });
+      }
+      // 2. Cocokkan primary key police_officers.id lebih dulu agar tidak bertabrakan dengan user_id petugas lain
+      if (!po) {
+        po = await prisma.policeOfficer.findUnique({
+          where: { id: resolvedOfficerId },
+          select: { id: true },
+        });
+      }
+      // 3. Fallback ke user_id hanya jika id tidak ditemukan di police_officers.id
+      if (!po) {
+        po = await prisma.policeOfficer.findUnique({
+          where: { user_id: resolvedOfficerId },
+          select: { id: true },
+        });
+      }
       if (po) {
         resolvedOfficerId = po.id;
       }

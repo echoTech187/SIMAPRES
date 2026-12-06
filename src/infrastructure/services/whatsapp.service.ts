@@ -135,7 +135,7 @@ export class WhatsAppService {
   }
 
   private static resolveLocalGatewayUrl(isProduction: boolean, provider: string): string {
-    if (provider === 'wablas' || provider === 'flowkirim') {
+    if (provider !== 'baileys') {
       return '';
     }
 
@@ -145,11 +145,8 @@ export class WhatsAppService {
       return '';
     }
 
-    // Di production, Wablas adalah default utama; abaikan gateway localhost/127.0.0.1 yang hanya untuk mesin lokal.
     if (isProduction) {
-      if (provider !== 'baileys' || !rawGatewayUrl) {
-        return '';
-      }
+      if (!rawGatewayUrl) return '';
       const isLocalhost = /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?/i.test(rawGatewayUrl);
       return isLocalhost ? '' : rawGatewayUrl.replace(/\/+$/, '');
     }
@@ -356,8 +353,8 @@ export class WhatsAppService {
 
   /**
    * Mengirim pesan teks umum:
-   * - Production default: Wablas Enterprise Gateway
-   * - Development: Gateway Mandiri Baileys (jika aktif) -> Wablas -> FlowKirim fallback
+   * - Default (semua environment): Wablas Enterprise Gateway
+   * - Opsional eksplisit: WA_PROVIDER=flowkirim atau WA_PROVIDER=baileys
    */
   private static async sendRawMessage(recipientPhone: string, messageText: string): Promise<WhatsAppSendResult> {
     const config = this.getApiConfig();
@@ -383,21 +380,22 @@ export class WhatsAppService {
       };
     }
 
+    const allowFlowKirimFallback = process.env.WA_ALLOW_FLOWKIRIM_FALLBACK === 'true';
     const isFlowKirimFullyConfigured = Boolean(apiToken && (deviceId || sessionId));
 
-    // OPSI 1 (Lokal / Dev atau jika WA_PROVIDER=baileys dengan URL publik): Gateway Mandiri Baileys
+    // Opsi eksplisit: Gateway Mandiri Baileys (hanya jika WA_PROVIDER=baileys)
     const localGatewayUrl = this.resolveLocalGatewayUrl(isProduction, provider);
     if (localGatewayUrl) {
       const localResult = await this.sendViaLocalGateway(localGatewayUrl, cleanPhone, messageText);
       if (localResult) return localResult;
     }
 
-    // Jika eksplisit memilih FlowKirim via WA_PROVIDER=flowkirim
+    // Opsi eksplisit: FlowKirim (hanya jika WA_PROVIDER=flowkirim)
     if (provider === 'flowkirim') {
       return this.sendViaFlowKirim(cleanPhone, messageText, { apiBase, apiToken, deviceId, sessionId });
     }
 
-    // OPSI UTAMA (Default Production): WABLAS WhatsApp API Gateway
+    // DEFAULT UTAMA OPERATOR WA (Production & Development): WABLAS Enterprise Gateway
     if (wablasToken) {
       const wablasResult = await this.sendViaWablas(
         cleanPhone,
@@ -410,30 +408,24 @@ export class WhatsAppService {
         return wablasResult;
       }
 
-      // Hanya fallback ke FlowKirim jika FlowKirim benar-benar terkonfigurasi lengkap;
-      // jika tidak, kembalikan pesan error asli Wablas agar tidak tertutup error FlowKirim.
-      if (isFlowKirimFullyConfigured) {
+      // Jangan otomatis fallback ke FlowKirim kecuali eksplisit diizinkan via WA_ALLOW_FLOWKIRIM_FALLBACK=true
+      if (allowFlowKirimFallback && isFlowKirimFullyConfigured) {
         return this.sendViaFlowKirim(cleanPhone, messageText, { apiBase, apiToken, deviceId, sessionId });
       }
       return wablasResult;
     }
 
-    // Di production tanpa WABLAS_API_TOKEN, jangan jatuh ke error FlowKirim kecuali FlowKirim terkonfigurasi penuh
-    if (isProduction) {
-      if (isFlowKirimFullyConfigured) {
-        return this.sendViaFlowKirim(cleanPhone, messageText, { apiBase, apiToken, deviceId, sessionId });
-      }
-      return {
-        success: false,
-        statusText: 'Wablas Belum Dikonfigurasi',
-        error:
-          'Gateway WhatsApp Wablas belum dikonfigurasi untuk production. Pastikan WABLAS_API_DOMAIN dan WABLAS_API_TOKEN telah diisi pada environment variable server.',
-        recipientPhone: cleanPhone,
-      };
+    if (allowFlowKirimFallback && isFlowKirimFullyConfigured) {
+      return this.sendViaFlowKirim(cleanPhone, messageText, { apiBase, apiToken, deviceId, sessionId });
     }
 
-    // Non-production fallback: FlowKirim atau simulasi lokal jika belum ada token
-    return this.sendViaFlowKirim(cleanPhone, messageText, { apiBase, apiToken, deviceId, sessionId });
+    return {
+      success: false,
+      statusText: 'Wablas Belum Dikonfigurasi',
+      error:
+        'Gateway WhatsApp Wablas belum dikonfigurasi. Pastikan WABLAS_API_DOMAIN dan WABLAS_API_TOKEN telah diisi pada environment variable server.',
+      recipientPhone: cleanPhone,
+    };
   }
 
   /**

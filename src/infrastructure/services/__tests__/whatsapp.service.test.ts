@@ -134,6 +134,33 @@ describe('WhatsAppService (Production Default: Wablas)', () => {
     );
   });
 
+  it('does not silently fall back to FlowKirim when Wablas fails even if FlowKirim is configured, and defaults to Wablas in development too', async () => {
+    (process.env as Record<string, string | undefined>).NODE_ENV = 'development';
+    process.env.WA_GATEWAY_URL = 'http://localhost:5001';
+    process.env.WABLAS_API_TOKEN = 'token123.secret456';
+    process.env.FLOWKIRIM_API_TOKEN = 'flowkirim-token';
+    process.env.FLOWKIRIM_DEVICE_ID = 'flowkirim-device';
+
+    const fetchMock = vi.fn().mockResolvedValue({
+      ok: false,
+      status: 500,
+      statusText: 'Internal Server Error',
+      json: async () => ({ status: false, message: 'token invalid' }),
+    });
+    global.fetch = fetchMock as any;
+
+    const result = await WhatsAppService.sendTicketNotification({
+      nomorTiket: 'TICKET-1840226794',
+      pelaporHp: '087875856918',
+    });
+
+    expect(result.success).toBe(false);
+    expect(result.error).toContain('Wablas');
+    expect(result.error).toContain('token invalid');
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(fetchMock).toHaveBeenCalledWith('https://smg.wablas.com/api/send-message', expect.anything());
+  });
+
   it('always uses Polres Pekalongan header for both intra-region and cross-jurisdiction WhatsApp messages and strips legacy Jakarta env', () => {
     process.env.NEXT_PUBLIC_POLRES_NAME = 'Polres Metro Jakarta Selatan';
 

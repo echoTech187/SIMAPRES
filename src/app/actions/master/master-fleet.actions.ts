@@ -611,15 +611,13 @@ export async function submitFuelClaimAction(input: {
     } else {
       let resolvedOfficerId: bigint | null = null;
       try {
-        const po = await prisma.policeOfficer.findFirst({
-          where: {
-            OR: [
-              { id: BigInt(input.officerId) },
-              { user_id: BigInt(input.officerId) },
-              ...(auth.user?.identifier ? [{ nrp: auth.user.identifier }] : []),
-            ],
-          },
-        });
+        const rawId = BigInt(input.officerId);
+        const po =
+          (auth.user?.role === 'PERSONIL' && auth.user?.identifier
+            ? await prisma.policeOfficer.findUnique({ where: { nrp: auth.user.identifier } })
+            : null) ||
+          (await prisma.policeOfficer.findUnique({ where: { id: rawId } })) ||
+          (await prisma.policeOfficer.findUnique({ where: { user_id: rawId } }));
         if (po) resolvedOfficerId = po.id;
       } catch (_) {}
 

@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { acceptAndBroadcastCrossJurisdictionAction } from '../complaint/complaint-dispatch.actions';
+import { fieldStepAction } from '../complaint/complaint-lifecycle.actions';
 import { prisma as complaintProxyPrisma } from '../complaint/complaint-common';
 import { UseCaseFactory } from '@/application/factories/use-case.factory';
 import * as sessionLib from '@/lib/session';
@@ -121,5 +122,58 @@ describe('complaint-dispatch.actions & complaint-common $transaction proxy', () 
       ]),
     });
     expect(txMock.complaintDispatch.create).not.toHaveBeenCalled();
+  });
+
+  it('fieldStepAction resolves PERSONIL officer by session NRP first so overlapping TiDB id/user_id cannot hijack officer_id', async () => {
+    vi.spyOn(sessionLib, 'requireRole').mockResolvedValue({
+      authorized: true,
+      user: {
+        userId: '360001',
+        identifier: '12345678',
+        fullName: 'Dino Surya Wijaya',
+        role: 'PERSONIL',
+      },
+    } as any);
+
+    const findUnique = vi.fn(async (_model: string, args: any) => {
+      if (args?.where?.nrp === '12345678') {
+        return { id: BigInt(330001) };
+      }
+      // Simulasi tabrakan ID: jika mencari user_id=330001 akan kembali petugas lain (270002)
+      if (args?.where?.user_id === BigInt(330001)) {
+        return { id: BigInt(270002) };
+      }
+      return null;
+    });
+
+    vi.spyOn(UseCaseFactory, 'getComplaintRepository').mockReturnValue({
+      findUnique,
+    } as any);
+
+    const executeMock = vi.fn().mockResolvedValue({
+      toJSON: () => ({ id: BigInt(840011), status: 'DIPROSES' }),
+    });
+    vi.spyOn(UseCaseFactory, 'getFieldStepActionUseCase').mockReturnValue({
+      execute: executeMock,
+    } as any);
+
+    const res = await fieldStepAction({
+      complaintId: '840011',
+      step: 'DEPARTED',
+      officerId: '330001',
+      lat: -7.015,
+      lng: 110.41,
+    });
+
+    expect(res.success).toBe(true);
+    expect(findUnique).toHaveBeenCalledWith('policeOfficer', {
+      where: { nrp: '12345678' },
+      select: { id: true },
+    });
+    expect(executeMock).toHaveBeenCalledWith(
+      expect.objectContaining({
+        officerId: BigInt(330001),
+      })
+    );
   });
 });

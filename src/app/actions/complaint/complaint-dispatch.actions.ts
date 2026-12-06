@@ -1,14 +1,9 @@
 'use server';
 
 import { UseCaseFactory } from '@/application/factories/use-case.factory';
-import { ComplaintStatus, UrgensiLevel } from '@/domain/entities/complaint.entity';
-import { getComplaintActionPermissions, calculateComplaintSlaTargetMinutes } from '@/domain/rules/complaint.rules';
-import { ComplaintNotificationDispatcher } from '@/application/services/complaint-notification.service';
-import { reverseGeocodeCoords, isGenericOrCoordinateAddress } from '@/infrastructure/services/reverse-geocode.service';
 import { requireRole } from '@/lib/session';
 import { getCrossJurisdictionTimeoutMinutes } from '@/lib/escalation-config';
 import {
-  getComplaintRepo,
   prisma,
   safeRevalidatePath,
   serializeBigInt,

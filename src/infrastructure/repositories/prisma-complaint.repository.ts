@@ -646,6 +646,12 @@ export class PrismaComplaintRepository implements IComplaintRepository {
           FROM police_officers po
           LEFT JOIN users u ON u.id = po.user_id
           WHERE po.id = ${officerId} OR po.user_id = ${officerId} OR po.nrp = ${officerIdStr} OR po.nrp = ${paddedNrp}
+          ORDER BY
+            CASE
+              WHEN po.nrp = ${officerIdStr} OR po.nrp = ${paddedNrp} THEN 0
+              WHEN po.id = ${officerId} THEN 1
+              ELSE 2
+            END
           LIMIT 1;
         `;
         if (offRows && offRows[0]) {
@@ -663,19 +669,19 @@ export class PrismaComplaintRepository implements IComplaintRepository {
       }
 
       if (!officer) {
-        const fallbackOfficer = await prisma.policeOfficer.findFirst({
-          where: {
-            OR: [
-              { id: officerId },
-              { user_id: officerId },
-              { nrp: officerIdStr },
-              { nrp: paddedNrp },
-            ],
-          },
-          include: {
-            user: { select: { role: true } },
-          },
-        });
+        const fallbackOfficer =
+          (await prisma.policeOfficer.findFirst({
+            where: { OR: [{ nrp: officerIdStr }, { nrp: paddedNrp }] },
+            include: { user: { select: { role: true } } },
+          })) ||
+          (await prisma.policeOfficer.findUnique({
+            where: { id: officerId },
+            include: { user: { select: { role: true } } },
+          })) ||
+          (await prisma.policeOfficer.findUnique({
+            where: { user_id: officerId },
+            include: { user: { select: { role: true } } },
+          }));
 
         if (fallbackOfficer) {
           resolvedOfficerId = fallbackOfficer.id;
@@ -1141,28 +1147,20 @@ export class PrismaComplaintRepository implements IComplaintRepository {
 
       if (data.assignedOfficerId) {
         const rawOfficerId = BigInt(data.assignedOfficerId);
-        const po = await tx.policeOfficer.findFirst({
-          where: {
-            OR: [
-              { id: rawOfficerId },
-              { user_id: rawOfficerId },
-            ],
-          },
-          select: { id: true, unit_id: true },
-        });
+        // Prioritaskan police_officers.id secara ketat sebelum user_id agar tidak tertukar dengan petugas lain
+        const po =
+          (await tx.policeOfficer.findUnique({
+            where: { id: rawOfficerId },
+            select: { id: true, unit_id: true },
+          })) ||
+          (await tx.policeOfficer.findUnique({
+            where: { user_id: rawOfficerId },
+            select: { id: true, unit_id: true },
+          }));
 
         if (po) {
           actualOfficerId = po.id;
           if (po.unit_id) officerUnitId = po.unit_id;
-        } else {
-          const poExists = await tx.policeOfficer.findUnique({
-            where: { id: rawOfficerId },
-            select: { id: true, unit_id: true },
-          });
-          if (poExists) {
-            actualOfficerId = poExists.id;
-            if (poExists.unit_id) officerUnitId = poExists.unit_id;
-          }
         }
       }
 
@@ -1319,15 +1317,23 @@ export class PrismaComplaintRepository implements IComplaintRepository {
 
           if (!actorName && (actualOfficerId || data.assignedOfficerId)) {
             const rawId = data.assignedOfficerId ? BigInt(data.assignedOfficerId) : null;
-            const off = await tx.policeOfficer.findFirst({
-              where: {
-                OR: [
-                  ...(actualOfficerId ? [{ id: actualOfficerId }] : []),
-                  ...(rawId ? [{ id: rawId }, { user_id: rawId }] : []),
-                ],
-              },
-              include: { user: true },
-            });
+            const off =
+              (actualOfficerId
+                ? await tx.policeOfficer.findUnique({
+                    where: { id: actualOfficerId },
+                    include: { user: true },
+                  })
+                : null) ||
+              (rawId
+                ? (await tx.policeOfficer.findUnique({
+                    where: { id: rawId },
+                    include: { user: true },
+                  })) ||
+                  (await tx.policeOfficer.findUnique({
+                    where: { user_id: rawId },
+                    include: { user: true },
+                  }))
+                : null);
             if (off) {
               actorName = `${off.rank_pangkat || ''} ${off.user?.full_name || 'Personel'}`.trim();
               actorRole = off.user?.role || 'PERSONIL';
