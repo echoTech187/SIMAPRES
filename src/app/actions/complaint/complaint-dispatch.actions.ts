@@ -374,6 +374,7 @@ export async function disposisiMultiSatuanAction(input: {
             pelaporHp: comp.pelapor_hp,
             ringkasan: `Disposisi Pawas ke Satuan [${satuanNames}]: ${input.arahanTaktis || comp.ringkasan_keterangan || '-'}`,
             deadlineMinutes: 3,
+            stationName: comp.station?.station_name || undefined,
           }).catch((err) => console.warn('[Disposisi Auto-WA Polsek Error]:', err));
         }
 
@@ -403,6 +404,7 @@ export async function disposisiMultiSatuanAction(input: {
               pelaporHp: comp.pelapor_hp,
               ringkasan: `Disposisi Pawas [${satuanNames}]: ${input.arahanTaktis || comp.ringkasan_keterangan || '-'}`,
               deadlineMinutes: 3,
+              stationName: comp.station?.station_name || undefined,
             }).catch((err) => console.warn('[Disposisi Auto-WA Officer Error]:', err));
           }
         }

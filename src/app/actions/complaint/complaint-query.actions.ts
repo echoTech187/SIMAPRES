@@ -568,6 +568,7 @@ export async function sendWhatsAppNotificationAction(input: {
       jenisKejadian: input.jenisKejadian,
       tkpAlamatTeks: input.tkpAlamatTeks,
       customMessage: input.customMessage,
+      stationName: auth.user.stationName || undefined,
     });
 
     if (result.success && input.complaintId) {

@@ -738,7 +738,7 @@ export default function LiveCameraWatermarkCapture({
               <div style={{ fontSize: '10.5px', color: useSimulatedCoords ? '#047857' : '#B91C1C', marginTop: '2px' }}>
                 {useSimulatedCoords
                   ? `Kamera mencetak lokasi TKP ${tkpDistrictName} • Jarak: 0 m`
-                  : `Kamera mencetak lokasi Tangerang Selatan • Jarak: ${distStr} dari TKP`}
+                  : `Kamera mencetak lokasi ${activeAddress || 'GPS Riil'} • Jarak: ${distStr} dari TKP`}
               </div>
             </div>
           </div>

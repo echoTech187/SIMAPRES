@@ -110,6 +110,7 @@ export interface CreateComplaintActionInput {
   fotoBuktiUrl?: string | null;
   fotoPengaduan?: string | null;
   nomorTiket?: string;
+  stationName?: string;
 }
 
 export function normalizeCreateComplaintInput(input: CreateComplaintActionInput) {

@@ -38,6 +38,7 @@ export class ComplaintNotificationDispatcher {
             pelaporHp: policy.cleanCitizenPhone,
             jenisKejadian: context.jenisKejadian || undefined,
             tkpAlamatTeks: context.tkpAlamatTeks || undefined,
+            stationName: context.stationName || undefined,
           });
           sendResultStatusText = res.statusText;
         }

@@ -7,6 +7,7 @@ export interface WhatsAppNotificationPayload {
   jenisKejadian?: string;
   tkpAlamatTeks?: string;
   customMessage?: string;
+  stationName?: string;
   appUrl?: string;
 }
 
@@ -23,6 +24,7 @@ export interface OfficerAlertPayload {
   pelaporHp?: string;
   ringkasan?: string;
   deadlineMinutes?: number;
+  stationName?: string;
   appUrl?: string;
 }
 
@@ -39,6 +41,7 @@ export interface PolsekNoticePayload {
   pelaporHp?: string;
   ringkasan?: string;
   deadlineMinutes?: number;
+  stationName?: string;
   appUrl?: string;
 }
 
@@ -49,6 +52,7 @@ export interface OperatorConsultationPayload {
   jenisKejadian?: string;
   operatorNotes?: string;
   operatorName?: string;
+  stationName?: string;
   appUrl?: string;
 }
 
@@ -79,6 +83,14 @@ export function formatIndonesianPhoneNumber(phone: string): string {
  * Fallback / Dev: Gateway Mandiri Baileys & FlowKirim REST API
  */
 export class WhatsAppService {
+  private static sanitizePolresName(rawName?: string | null): string {
+    const trimmed = (rawName || '').trim();
+    if (!trimmed || /jakarta|metro\s*jaya|tangerang/i.test(trimmed)) {
+      return 'Polres Pekalongan';
+    }
+    return trimmed;
+  }
+
   private static getApiConfig(): {
     apiBase: string;
     apiToken: string;
@@ -99,7 +111,7 @@ export class WhatsAppService {
     const wablasDomain = (process.env.WABLAS_API_DOMAIN || 'https://smg.wablas.com').replace(/\/+$/, '');
     const wablasToken = process.env.WABLAS_API_TOKEN || process.env.WABLAS_TOKEN || '';
     const wablasSecret = process.env.WABLAS_SECRET_KEY || process.env.WABLAS_SECRET || '';
-    const polresName = process.env.NEXT_PUBLIC_POLRES_NAME || 'Polres Pekalongan';
+    const polresName = this.sanitizePolresName(process.env.NEXT_PUBLIC_POLRES_NAME);
     const appUrl =
       process.env.NEXT_PUBLIC_APP_URL ||
       process.env.APP_URL ||
@@ -429,6 +441,7 @@ export class WhatsAppService {
    */
   public static buildTicketMessage(payload: WhatsAppNotificationPayload): string {
     const { polresName, appUrl: defaultAppUrl } = this.getApiConfig();
+    const headerStationName = this.sanitizePolresName(payload.stationName || polresName);
     const appUrl = (payload.appUrl || defaultAppUrl || 'http://localhost:3000').replace(/\/+$/, '');
     const cleanTiket = (payload.nomorTiket || '').replace(/^#+/, '').trim();
     const trackingToken = generateTrackingToken(cleanTiket);
@@ -440,7 +453,7 @@ export class WhatsAppService {
 
     return (
       `*SENTRA PELAYANAN KEPOLISIAN TERPADU (SPKT) 110*\n` +
-      `*${polresName.toUpperCase()}*\n\n` +
+      `*${headerStationName.toUpperCase()}*\n\n` +
       `Halo *${nama}*,\n\n` +
       `Laporan pengaduan Anda telah kami terima secara resmi di Layanan Polisi 110 dengan data:\n` +
       `📋 *Nomor Tiket:* ${cleanTiket}\n` +
@@ -467,6 +480,7 @@ export class WhatsAppService {
    */
   public static buildOperatorConsultationMessage(payload: OperatorConsultationPayload): string {
     const { polresName, appUrl: defaultAppUrl } = this.getApiConfig();
+    const headerStationName = this.sanitizePolresName(payload.stationName || polresName);
     const appUrl = (payload.appUrl || defaultAppUrl || 'http://localhost:3000').replace(/\/+$/, '');
     const cleanTiket = (payload.nomorTiket || '').replace(/^#+/, '').trim();
     const trackingToken = generateTrackingToken(cleanTiket);
@@ -479,7 +493,7 @@ export class WhatsAppService {
 
     return (
       `*SENTRA PELAYANAN KEPOLISIAN TERPADU (SPKT) 110*\n` +
-      `*${polresName.toUpperCase()}*\n\n` +
+      `*${headerStationName.toUpperCase()}*\n\n` +
       `Halo *${nama}*,\n\n` +
       `Terima kasih telah menghubungi Call Center Layanan Polisi 110.\n` +
       `Konsultasi / permohonan informasi Anda telah tuntas dilayani langsung di Meja Operator:\n\n` +
@@ -510,6 +524,7 @@ export class WhatsAppService {
    */
   public static buildOfficerAlertMessage(payload: OfficerAlertPayload): string {
     const { polresName, appUrl: defaultAppUrl } = this.getApiConfig();
+    const headerStationName = this.sanitizePolresName(payload.stationName || polresName);
     const appUrl = (payload.appUrl || defaultAppUrl || 'http://localhost:3000').replace(/\/+$/, '');
     const cleanTiket = (payload.nomorTiket || '').replace(/^#+/, '').trim();
     const deadline = payload.deadlineMinutes || 3;
@@ -521,7 +536,7 @@ export class WhatsAppService {
 
     return (
       `🚨 *[DISPOSISI TAKTIS 110 - PERINTAH TUGAS SEGERA]* 🚨\n` +
-      `*${polresName.toUpperCase()}*\n\n` +
+      `*${headerStationName.toUpperCase()}*\n\n` +
       `Yth. *${payload.officerNama}*,\n\n` +
       `Anda menerima perintah tugas respon cepat dari Pawas Mako 110:\n\n` +
       `📋 *Nomor Tiket:* ${cleanTiket}\n` +
@@ -551,6 +566,7 @@ export class WhatsAppService {
    */
   public static buildPolsekNoticeMessage(payload: PolsekNoticePayload): string {
     const { polresName, appUrl: defaultAppUrl } = this.getApiConfig();
+    const headerStationName = this.sanitizePolresName(payload.stationName || polresName);
     const appUrl = (payload.appUrl || defaultAppUrl || 'http://localhost:3000').replace(/\/+$/, '');
     const cleanTiket = (payload.nomorTiket || '').replace(/^#+/, '').trim();
     const deadline = payload.deadlineMinutes || 3;
@@ -562,7 +578,7 @@ export class WhatsAppService {
 
     return (
       `📢 *[DISPOSISI WILAYAH - SPKT MAKO 110]* 📢\n` +
-      `*${polresName.toUpperCase()}*\n\n` +
+      `*${headerStationName.toUpperCase()}*\n\n` +
       `Kepada: *Yth. Ka SPKT / Petugas Piket ${payload.polsekName}*\n\n` +
       `Telah masuk laporan pengaduan masyarakat di wilayah hukum Polsek Anda:\n\n` +
       `📋 *Nomor Tiket:* ${cleanTiket}\n` +

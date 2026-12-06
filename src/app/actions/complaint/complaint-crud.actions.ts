@@ -127,6 +127,7 @@ export async function createComplaintAction(input: CreateComplaintActionInput) {
       pelaporHp: cleanHp,
       jenisKejadian: cleanJenis,
       tkpAlamatTeks: cleanAlamat,
+      stationName: input.stationName || undefined,
     });
 
     // Evaluasi AI Independen 5W+1H Standar Kedinasan Polri (Non-blocking Background Task)
@@ -185,7 +186,10 @@ export async function createComplaintAndBroadcastAction(input: CreateComplaintAc
     return { success: false, error: auth.error };
   }
 
-  const createRes = await createComplaintAction(input);
+  const createRes = await createComplaintAction({
+    ...input,
+    stationName: input.stationName || auth.user?.stationName || undefined,
+  });
   if (!createRes.success || !createRes.data) {
     return { success: false, error: createRes.error };
   }
@@ -400,6 +404,7 @@ export async function createComplaintAndBroadcastAction(input: CreateComplaintAc
               pelaporHp: input.pelaporHp || input.noHpPelapor,
               ringkasan,
               deadlineMinutes: deadlineMinutes || 3,
+              stationName: targetStation.station_name,
             }).then(async (res) => {
               if (res.success) {
                 await prisma.complaintDispatch.updateMany({
@@ -473,6 +478,7 @@ export async function createComplaintAndBroadcastAction(input: CreateComplaintAc
                 pelaporHp: input.pelaporHp || input.noHpPelapor,
                 ringkasan,
                 deadlineMinutes: deadlineMinutes || 3,
+                stationName: targetStation.station_name,
               }).then(async (res) => {
                 if (res.success) {
                   await prisma.complaintDispatch.updateMany({
@@ -533,7 +539,10 @@ export async function createComplaintAndResolveAtOperatorDeskAction(input: Creat
   }
 
   // 1. Buat pengaduan dasar via createComplaintAction
-  const createRes = await createComplaintAction(input);
+  const createRes = await createComplaintAction({
+    ...input,
+    stationName: input.stationName || auth.user?.stationName || undefined,
+  });
   if (!createRes.success || !createRes.data) {
     return { success: false, error: createRes.error };
   }
@@ -594,6 +603,7 @@ export async function createComplaintAndResolveAtOperatorDeskAction(input: Creat
             jenisKejadian: input.jenisKejadian || input.kategoriLaporan || 'Layanan Informasi & Konsultasi 110',
             operatorNotes: cleanNotes,
             operatorName: actorName,
+            stationName: auth.user.stationName || undefined,
           });
 
           if (sendRes.success) {
@@ -730,6 +740,7 @@ export async function resolveQueuedComplaintAtOperatorDeskAction(input: {
             jenisKejadian: existing.jenis_kejadian,
             operatorNotes: cleanNotes,
             operatorName: actorName,
+            stationName: auth.user.stationName || undefined,
           });
 
           if (sendRes.success) {

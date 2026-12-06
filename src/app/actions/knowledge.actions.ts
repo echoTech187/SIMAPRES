@@ -113,7 +113,8 @@ export async function sendKnowledgeFaqWhatsAppAction(
       };
     }
 
-    const polresName = process.env.NEXT_PUBLIC_POLRES_NAME || 'Polres Pekalongan';
+    const rawPolresName = (process.env.NEXT_PUBLIC_POLRES_NAME || '').trim();
+    const polresName = !rawPolresName || /jakarta|metro\s*jaya|tangerang/i.test(rawPolresName) ? 'Polres Pekalongan' : rawPolresName;
     const cleanPhone = phone.replace(/[^\d]/g, '');
     const intlPhone = cleanPhone.startsWith('0') ? '62' + cleanPhone.slice(1) : cleanPhone;
 

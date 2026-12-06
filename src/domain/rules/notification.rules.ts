@@ -24,6 +24,7 @@ export interface ComplaintNotificationContext {
   assignedOfficerHp?: string | null;
   patrolVehicleName?: string | null;
   escalationReason?: string | null;
+  stationName?: string | null;
   actorName?: string;
   actorRole?: string;
 }
