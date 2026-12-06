@@ -227,6 +227,7 @@ export async function createComplaintAndBroadcastAction(input: CreateComplaintAc
         id: st.id,
         stationCode: st.station_code,
         stationName: st.station_name,
+        address: st.address,
         officeLat: st.office_lat,
         officeLng: st.office_lng,
       })),
@@ -235,38 +236,51 @@ export async function createComplaintAndBroadcastAction(input: CreateComplaintAc
     const isOutsideJurisdiction = boundaryCheck.isOutsideJurisdiction;
 
     const { resolveSektorWilayah } = await import('@/infrastructure/services/reverse-geocode.service');
-    const resolvedSektor = resolveSektorWilayah(input.tkpAlamatTeks);
-    const resolvedLower = resolvedSektor.toLowerCase();
+    const resolvedSektor = resolveSektorWilayah(input.tkpAlamatTeks, undefined, allStations);
 
     let targetStation: any = null;
 
     if (isOutsideJurisdiction) {
-      // ATURAN KRUSIAL USER: Jika titik TKP terindikasi di luar yurisdiksi mako asal (misal terdeteksi di Batang),
+      // ATURAN KRUSIAL USER: Jika titik TKP terindikasi di luar yurisdiksi mako asal,
       // tiket JANGAN dialihkan dulu ke Mako tetangga sebelum operator mengklik tombol 'Disposisi Lintas Wilayah'!
-      // Tiket tetap menginduk pada Mako asal operator (homeStation) dengan status MENUNGGU.
+      // Tiket tetap menginduk pada Mako asal operator (homeStation).
+      targetStation = homeStation;
+    } else if (operatorStationId && homeStation && homeStation.id === operatorStationId) {
+      // TKP berada di dalam yurisdiksi Mako operator aktif
       targetStation = homeStation;
     } else {
-      targetStation = allStations.find((st: any) => {
-        const sName = (st.station_name || '').toLowerCase();
-        return resolvedLower.includes(sName) || (input.tkpAlamatTeks && input.tkpAlamatTeks.toLowerCase().includes(sName));
-      });
-
-      // Fallback ke Haversine jarak terdekat jika koordinat valid
-      if (!targetStation && input.tkpLat && input.tkpLng && allStations.length > 0) {
+      // Fallback jika operator tidak memiliki stationId eksplisit:
+      // Prioritaskan Haversine jarak terdekat jika koordinat TKP valid, lalu pencocokan alamat langsung
+      if (input.tkpLat && input.tkpLng && allStations.length > 0) {
         const { HaversineService } = await import('@/infrastructure/services/haversine.service');
         let minDistance = Infinity;
         for (const st of allStations) {
+          const sLat = Number(st.office_lat);
+          const sLng = Number(st.office_lng);
+          if (!sLat || !sLng || isNaN(sLat) || isNaN(sLng)) continue;
           const d = HaversineService.calculateDistanceKm(
             Number(input.tkpLat),
             Number(input.tkpLng),
-            Number(st.office_lat),
-            Number(st.office_lng)
+            sLat,
+            sLng
           );
           if (d < minDistance) {
             minDistance = d;
             targetStation = st;
           }
         }
+      }
+
+      if (!targetStation && input.tkpAlamatTeks) {
+        const alamatLower = input.tkpAlamatTeks.toLowerCase();
+        targetStation = allStations.find((st: any) => {
+          const sName = (st.station_name || '').toLowerCase();
+          return sName && alamatLower.includes(sName);
+        });
+      }
+
+      if (!targetStation) {
+        targetStation = homeStation;
       }
     }
 
@@ -314,33 +328,31 @@ export async function createComplaintAndBroadcastAction(input: CreateComplaintAc
         },
       });
 
-      // Buat rekaman broadcast dispatch untuk setiap satuan operasional
-      for (let i = 0; i < satuans.length; i++) {
-        const s = satuans[i];
-        await (tx as any).complaintDispatch.create({
-          data: {
-            complaint_id: complaintIdBig,
-            unit_id: s.id,
-            officer_id: null,
-            station_id: targetStation ? targetStation.id : null,
-            dispatch_mode_id: defaultDispatchMode ? defaultDispatchMode.id : null,
-            is_primary_unit: i === 0,
-            personnel_quota: 1, // Siapa cepat dia dapat (1 personil mengunci tiket)
-            tactical_orders: `Siaran Terbuka: Respon Cepat 110 ke ${input.tkpAlamatTeks} (${targetStation ? targetStation.station_name : resolvedSektor})`,
-            dispatch_status_id: 1,
-            dispatch_status: 'DISPATCHED',
-            dispatched_at: new Date(),
-            escalation_deadline_at: escalationDeadline,
-            // 3.B: Mileage & Audit BBM Logistik
-            mako_start_lat: targetStation?.office_lat || null,
-            mako_start_lng: targetStation?.office_lng || null,
-            round_trip_km: fuelAuditEst?.roundTripKm || null,
-            fuel_liters_used: fuelAuditEst?.fuelLitersUsed || null,
-            fuel_cost_estimated: fuelAuditEst?.fuelCostEstimated || null,
-            fuel_claim_status_id: defaultClaimStatus ? defaultClaimStatus.id : null,
-          } as any,
-        });
-      }
+      // Buat rekaman broadcast dispatch untuk setiap satuan operasional (batch)
+      const dispatchNow = new Date();
+      await (tx as any).complaintDispatch.createMany({
+        data: satuans.map((s: any, i: number) => ({
+          complaint_id: complaintIdBig,
+          unit_id: s.id,
+          officer_id: null,
+          station_id: targetStation ? targetStation.id : null,
+          dispatch_mode_id: defaultDispatchMode ? defaultDispatchMode.id : null,
+          is_primary_unit: i === 0,
+          personnel_quota: 1, // Siapa cepat dia dapat (1 personil mengunci tiket)
+          tactical_orders: `Siaran Terbuka: Respon Cepat 110 ke ${input.tkpAlamatTeks} (${targetStation ? targetStation.station_name : resolvedSektor})`,
+          dispatch_status_id: 1,
+          dispatch_status: 'DISPATCHED',
+          dispatched_at: dispatchNow,
+          escalation_deadline_at: escalationDeadline,
+          // 3.B: Mileage & Audit BBM Logistik
+          mako_start_lat: targetStation?.office_lat || null,
+          mako_start_lng: targetStation?.office_lng || null,
+          round_trip_km: fuelAuditEst?.roundTripKm || null,
+          fuel_liters_used: fuelAuditEst?.fuelLitersUsed || null,
+          fuel_cost_estimated: fuelAuditEst?.fuelCostEstimated || null,
+          fuel_claim_status_id: defaultClaimStatus ? defaultClaimStatus.id : null,
+        })),
+      });
 
       // Catat Audit Log Lengkap dengan Catatan Wilayah & Timer
       const actorName = auth.user.fullName ? auth.user.fullName : 'Operator CAD 110';
@@ -358,8 +370,8 @@ export async function createComplaintAndBroadcastAction(input: CreateComplaintAc
         },
       });
     }, {
-      maxWait: 10000,
-      timeout: 20000,
+      maxWait: 15000,
+      timeout: 30000,
     });
 
 

@@ -543,7 +543,7 @@ export async function generateTrackingTokenAction(ticketNo: string) {
 }
 
 /**
- * Kirim Notifikasi WhatsApp Terpadu via FlowKirim REST API
+ * Kirim Notifikasi WhatsApp Terpadu (Default Production: Wablas Gateway)
  */
 export async function sendWhatsAppNotificationAction(input: {
   nomorTiket: string;
@@ -587,7 +587,7 @@ export async function sendWhatsAppNotificationAction(input: {
             actor_name: actorName,
             actor_role: actorRole,
             action: 'WHATSAPP_NOTIFICATION',
-            notes: `Pengiriman WhatsApp ke ${result.recipientPhone || input.pelaporHp} via FlowKirim: ${result.statusText}`,
+            notes: `Pengiriman WhatsApp ke ${result.recipientPhone || input.pelaporHp}: ${result.statusText}`,
           },
         });
       } catch (_) {}

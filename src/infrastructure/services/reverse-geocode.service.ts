@@ -149,10 +149,24 @@ export function resolveSektorWilayah(address?: string | null, complaint?: any, k
   const stationPool = (knownStations && knownStations.length > 0) ? knownStations : cachedStationRegistry;
 
   if (stationPool.length > 0 && text) {
-    for (const st of stationPool) {
-      if (!st.station_name) continue;
-      const cleanName = st.station_name.toLowerCase().replace(/polsek|polres|mako|sektor/g, '').trim();
-      if (cleanName.length >= 4 && text.includes(cleanName)) {
+    const normalizedText = text.replace(/[\s-]+/g, ' ');
+    const compactText = text.replace(/[\s-]+/g, '');
+
+    const candidates = stationPool
+      .filter((st) => Boolean(st.station_name))
+      .map((st) => {
+        const cleanName = st.station_name
+          .toLowerCase()
+          .replace(/polrestabes|polresta|polsekta|polsek|polres|mako|sektor/g, '')
+          .trim();
+        return { st, cleanName };
+      })
+      .filter((item) => item.cleanName.length >= 4)
+      .sort((a, b) => b.cleanName.length - a.cleanName.length);
+
+    for (const { st, cleanName } of candidates) {
+      const compactClean = cleanName.replace(/[\s-]+/g, '');
+      if (normalizedText.includes(cleanName) || (compactClean.length >= 4 && compactText.includes(compactClean))) {
         return `Sektor ${cleanName.charAt(0).toUpperCase() + cleanName.slice(1)} (${st.station_name})`;
       }
     }

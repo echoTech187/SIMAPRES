@@ -74,7 +74,9 @@ export function formatIndonesianPhoneNumber(phone: string): string {
 }
 
 /**
- * Service Notifikasi WhatsApp Resmi SIMAPRES 110 (Mendukung Gateway FlowKirim REST API)
+ * Service Notifikasi WhatsApp Resmi SIMAPRES 110
+ * Default Production: Wablas Enterprise API Gateway
+ * Fallback / Dev: Gateway Mandiri Baileys & FlowKirim REST API
  */
 export class WhatsAppService {
   private static getApiConfig(): {
@@ -87,119 +89,165 @@ export class WhatsAppService {
     wablasSecret: string;
     polresName: string;
     appUrl: string;
+    isProduction: boolean;
+    provider: string;
   } {
     const apiBase = (process.env.FLOWKIRIM_API_BASE || 'https://scan.flowkirim.com').replace(/\/+$/, '');
     const apiToken = process.env.FLOWKIRIM_API_TOKEN || process.env.WHATSAPP_API_TOKEN || '';
     const deviceId = process.env.FLOWKIRIM_DEVICE_ID || '';
     const sessionId = process.env.FLOWKIRIM_SESSION_ID || '';
-    const wablasDomain = (process.env.WABLAS_API_DOMAIN || 'https://kudus.wablas.com').replace(/\/+$/, '');
+    const wablasDomain = (process.env.WABLAS_API_DOMAIN || 'https://smg.wablas.com').replace(/\/+$/, '');
     const wablasToken = process.env.WABLAS_API_TOKEN || process.env.WABLAS_TOKEN || '';
     const wablasSecret = process.env.WABLAS_SECRET_KEY || process.env.WABLAS_SECRET || '';
     const polresName = process.env.NEXT_PUBLIC_POLRES_NAME || 'Polres Pekalongan';
-    const appUrl = process.env.NEXT_PUBLIC_APP_URL || process.env.APP_URL || 'http://localhost:3000';
+    const appUrl =
+      process.env.NEXT_PUBLIC_APP_URL ||
+      process.env.APP_URL ||
+      (process.env.VERCEL_URL ? `https://${process.env.VERCEL_URL}` : 'http://localhost:3000');
+    const isProduction = process.env.NODE_ENV === 'production';
+    const provider = (process.env.WA_PROVIDER || '').trim().toLowerCase();
 
-    return { apiBase, apiToken, deviceId, sessionId, wablasDomain, wablasToken, wablasSecret, polresName, appUrl };
+    return {
+      apiBase,
+      apiToken,
+      deviceId,
+      sessionId,
+      wablasDomain,
+      wablasToken,
+      wablasSecret,
+      polresName,
+      appUrl,
+      isProduction,
+      provider,
+    };
   }
 
-  /**
-   * Mengirim pesan teks umum via Gateway Mandiri Baileys (Prioritas Utama - No Watermark) atau Fallback FlowKirim
-   */
-  private static async sendRawMessage(recipientPhone: string, messageText: string): Promise<WhatsAppSendResult> {
-    const { apiBase, apiToken, deviceId, sessionId } = this.getApiConfig();
-    const cleanPhone = formatIndonesianPhoneNumber(recipientPhone);
+  private static resolveLocalGatewayUrl(isProduction: boolean, provider: string): string {
+    if (provider === 'wablas' || provider === 'flowkirim') {
+      return '';
+    }
 
-    if (!cleanPhone || cleanPhone.length < 8) {
+    const rawGatewayUrl = (process.env.WA_GATEWAY_URL || '').trim();
+    const disabledKeywords = new Set(['wablas', 'flowkirim', 'off', 'disabled']);
+    if (disabledKeywords.has(rawGatewayUrl.toLowerCase())) {
+      return '';
+    }
+
+    // Di production, Wablas adalah default utama; abaikan gateway localhost/127.0.0.1 yang hanya untuk mesin lokal.
+    if (isProduction) {
+      if (provider !== 'baileys' || !rawGatewayUrl) {
+        return '';
+      }
+      const isLocalhost = /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?/i.test(rawGatewayUrl);
+      return isLocalhost ? '' : rawGatewayUrl.replace(/\/+$/, '');
+    }
+
+    return (rawGatewayUrl || 'http://localhost:5001').replace(/\/+$/, '');
+  }
+
+  private static async sendViaLocalGateway(
+    localGatewayUrl: string,
+    cleanPhone: string,
+    messageText: string
+  ): Promise<WhatsAppSendResult | null> {
+    try {
+      const localRes = await fetch(`${localGatewayUrl}/send`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          to: cleanPhone,
+          message: messageText,
+        }),
+        signal: AbortSignal.timeout(3500),
+      });
+
+      if (localRes.ok) {
+        const localData = await localRes.json().catch(() => null);
+        if (localData?.success) {
+          console.log('[WhatsAppService] Pesan terkirim via Gateway Mandiri Baileys ke %s', cleanPhone);
+          return {
+            success: true,
+            messageId: localData.messageId,
+            statusText: 'Pesan berhasil terkirim via Gateway Mandiri Mako (Bebas Watermark)',
+            recipientPhone: cleanPhone,
+          };
+        }
+      }
+    } catch (err: any) {
+      console.warn(
+        '[WhatsAppService] Gateway Mandiri Mako offline/tidak merespons (%s). Beralih ke Wablas Enterprise Gateway...',
+        err.message || 'Timeout'
+      );
+    }
+
+    return null;
+  }
+
+  private static async sendViaWablas(
+    cleanPhone: string,
+    messageText: string,
+    wablasDomain: string,
+    wablasToken: string,
+    wablasSecret: string
+  ): Promise<WhatsAppSendResult> {
+    try {
+      const authHeader =
+        wablasSecret && !wablasToken.includes('.') ? `${wablasToken}.${wablasSecret}` : wablasToken;
+      const wablasRes = await fetch(`${wablasDomain}/api/send-message`, {
+        method: 'POST',
+        headers: {
+          Authorization: authHeader,
+          'Content-Type': 'application/json',
+          Accept: 'application/json',
+        },
+        body: JSON.stringify({
+          phone: cleanPhone,
+          message: messageText,
+          isGroup: false,
+        }),
+        signal: AbortSignal.timeout(8000),
+      });
+
+      const wablasData = await wablasRes.json().catch(() => null);
+      if (
+        wablasRes.ok &&
+        (wablasData?.status === true || wablasData?.status === 'success' || wablasData?.status === 200)
+      ) {
+        console.log('[WhatsAppService] Pesan terkirim via Wablas ke %s', cleanPhone);
+        return {
+          success: true,
+          messageId: String(wablasData?.data?.id || wablasData?.data?.message_id || wablasData?.id || Date.now()),
+          statusText: 'Pesan berhasil terkirim via Wablas Enterprise Gateway',
+          recipientPhone: cleanPhone,
+        };
+      }
+
+      const errorDetail = wablasData?.message || wablasData?.error || wablasRes.statusText || 'Respon tidak valid';
+      console.warn('[WhatsAppService] Wablas gagal kirim (%s)', errorDetail);
       return {
         success: false,
-        statusText: 'Nomor telepon tidak valid',
-        error: `Nomor telepon "${recipientPhone}" tidak valid.`,
+        statusText: `Gagal Wablas (${wablasRes.status})`,
+        error: `Error Wablas API [HTTP ${wablasRes.status}]: ${errorDetail}`,
+        recipientPhone: cleanPhone,
+      };
+    } catch (wablasErr: any) {
+      console.warn('[WhatsAppService] Koneksi Wablas gagal (%s)', wablasErr.message);
+      return {
+        success: false,
+        statusText: 'Koneksi ke Wablas Gagal',
+        error: wablasErr.message || 'Gagal menghubungi server Wablas.',
         recipientPhone: cleanPhone,
       };
     }
+  }
 
-    // OPSI 1 (Prioritas Utama): Gateway Mandiri Baileys (100% Bebas Biaya & Tanpa Watermark)
-    // Jika WA_GATEWAY_URL diatur ke 'flowkirim' / 'off' / 'disabled', lewati Opsi 1 dan langsung ke Opsi 2
-    const rawGatewayUrl = (process.env.WA_GATEWAY_URL || '').trim();
-    const isGatewayDisabled = rawGatewayUrl.toLowerCase() === 'flowkirim' || rawGatewayUrl.toLowerCase() === 'off' || rawGatewayUrl.toLowerCase() === 'disabled';
-    
-    // Di mode development gunakan localhost:5001 sebagai default jika tidak didisable
-    const localGatewayUrl = isGatewayDisabled
-      ? ''
-      : (rawGatewayUrl || (process.env.NODE_ENV !== 'production' ? 'http://localhost:5001' : '')).replace(/\/+$/, '');
+  private static async sendViaFlowKirim(
+    cleanPhone: string,
+    messageText: string,
+    config: { apiBase: string; apiToken: string; deviceId: string; sessionId: string }
+  ): Promise<WhatsAppSendResult> {
+    const { apiBase, apiToken, deviceId, sessionId } = config;
 
-    if (localGatewayUrl) {
-      try {
-        const localRes = await fetch(`${localGatewayUrl}/send`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            to: cleanPhone,
-            message: messageText,
-          }),
-          signal: AbortSignal.timeout(3500),
-        });
-
-        if (localRes.ok) {
-          const localData = await localRes.json().catch(() => null);
-          if (localData?.success) {
-            console.log('[WhatsAppService] Pesan terkirim via Opsi 1 (Gateway Mandiri Baileys) ke %s', cleanPhone);
-            return {
-              success: true,
-              messageId: localData.messageId,
-              statusText: 'Pesan berhasil terkirim via Gateway Mandiri Mako (Opsi 1 - Bebas Watermark)',
-              recipientPhone: cleanPhone,
-            };
-          }
-        }
-      } catch (err: any) {
-        console.warn(
-          '[WhatsAppService] Opsi 1 (Gateway Mandiri Mako) offline/tidak merespons (%s). Otomatis beralih ke Opsi 2 (FlowKirim Cloud)...',
-          err.message || 'Timeout'
-        );
-      }
-    }
-
-        // OPSI 2 (Utama / Rekomendasi Enterprise): WABLAS WhatsApp API Gateway
-    const { wablasDomain, wablasToken, wablasSecret } = this.getApiConfig();
-    if (wablasToken) {
-      try {
-        const authHeader = (wablasSecret && !wablasToken.includes('.')) ? (wablasToken + '.' + wablasSecret) : wablasToken;
-        const wablasRes = await fetch(wablasDomain + '/api/send-message', {
-          method: 'POST',
-          headers: {
-            'Authorization': authHeader,
-            'Content-Type': 'application/json',
-            'Accept': 'application/json',
-          },
-          body: JSON.stringify({
-            phone: cleanPhone,
-            message: messageText,
-            isGroup: false,
-          }),
-          signal: AbortSignal.timeout(8000),
-        });
-
-        const wablasData = await wablasRes.json().catch(() => null);
-        if (wablasRes.ok && (wablasData?.status === true || wablasData?.status === 'success' || wablasData?.status === 200)) {
-          console.log('[WhatsAppService] Pesan terkirim via Wablas ke %s', cleanPhone);
-          return {
-            success: true,
-            messageId: String(wablasData?.data?.id || wablasData?.data?.message_id || wablasData?.id || Date.now()),
-            statusText: 'Pesan berhasil terkirim via Wablas Enterprise Gateway',
-            recipientPhone: cleanPhone,
-          };
-        } else {
-          console.warn('[WhatsAppService] Wablas gagal kirim (%s), mencoba fallback provider lain...', wablasData?.message || wablasRes.statusText);
-        }
-      } catch (wablasErr: any) {
-        console.warn('[WhatsAppService] Koneksi Wablas gagal (%s), mencoba fallback provider lain...', wablasErr.message);
-      }
-    }
-
-    // OPSI 3 (Cadangan Handal / Cloud Fallback): FlowKirim REST API
-    // Digunakan jika server Mako belum 24 jam, PC operator mati lampu, atau tidak ingin pasang server lokal.
-
-    // 2. Fallback: Jika API token FlowKirim belum dikonfigurasi di file .env
     if (!apiToken) {
       console.warn(
         '[WhatsAppService] FLOWKIRIM_API_TOKEN belum diset di .env. Notifikasi ke %s disimulasikan (berhasil lokal).',
@@ -212,14 +260,13 @@ export class WhatsAppService {
       };
     }
 
-    // Resolusi session_id dari deviceId jika belum diset langsung
     let activeSessionId = sessionId;
     if (!activeSessionId && deviceId) {
       try {
         const sessionRes = await fetch(`${apiBase}/api/whatsapp/sessions/${encodeURIComponent(deviceId)}`, {
           headers: {
-            'Authorization': `Bearer ${apiToken}`,
-            'Accept': 'application/json',
+            Authorization: `Bearer ${apiToken}`,
+            Accept: 'application/json',
           },
         });
         const sessionData = await sessionRes.json().catch(() => null);
@@ -242,7 +289,8 @@ export class WhatsAppService {
       return {
         success: false,
         statusText: 'Device ID Belum Ditentukan',
-        error: 'Device ID FlowKirim belum dikonfigurasi. Masukkan FLOWKIRIM_DEVICE_ID dari https://panel.flowkirim.com/list-device ke file .env Anda.',
+        error:
+          'Device ID FlowKirim belum dikonfigurasi. Masukkan FLOWKIRIM_DEVICE_ID dari https://panel.flowkirim.com/list-device ke file .env Anda.',
         recipientPhone: cleanPhone,
       };
     }
@@ -253,9 +301,9 @@ export class WhatsAppService {
       const response = await fetch(`${apiBase}/api/whatsapp/messages/text`, {
         method: 'POST',
         headers: {
-          'Authorization': `Bearer ${apiToken}`,
+          Authorization: `Bearer ${apiToken}`,
           'Content-Type': 'application/json',
-          'Accept': 'application/json',
+          Accept: 'application/json',
         },
         body: JSON.stringify({
           session_id: activeSessionId,
@@ -280,7 +328,7 @@ export class WhatsAppService {
       return {
         success: true,
         messageId: responseData?.data?.message_id || responseData?.data?.id || undefined,
-        statusText: 'Pesan berhasil terkirim via FlowKirim (Opsi 2 - Cloud Fallback)',
+        statusText: 'Pesan berhasil terkirim via FlowKirim (Cloud Fallback)',
         recipientPhone: cleanPhone,
       };
     } catch (err: any) {
@@ -292,6 +340,88 @@ export class WhatsAppService {
         recipientPhone: cleanPhone,
       };
     }
+  }
+
+  /**
+   * Mengirim pesan teks umum:
+   * - Production default: Wablas Enterprise Gateway
+   * - Development: Gateway Mandiri Baileys (jika aktif) -> Wablas -> FlowKirim fallback
+   */
+  private static async sendRawMessage(recipientPhone: string, messageText: string): Promise<WhatsAppSendResult> {
+    const config = this.getApiConfig();
+    const {
+      apiBase,
+      apiToken,
+      deviceId,
+      sessionId,
+      wablasDomain,
+      wablasToken,
+      wablasSecret,
+      isProduction,
+      provider,
+    } = config;
+    const cleanPhone = formatIndonesianPhoneNumber(recipientPhone);
+
+    if (!cleanPhone || cleanPhone.length < 8) {
+      return {
+        success: false,
+        statusText: 'Nomor telepon tidak valid',
+        error: `Nomor telepon "${recipientPhone}" tidak valid.`,
+        recipientPhone: cleanPhone,
+      };
+    }
+
+    const isFlowKirimFullyConfigured = Boolean(apiToken && (deviceId || sessionId));
+
+    // OPSI 1 (Lokal / Dev atau jika WA_PROVIDER=baileys dengan URL publik): Gateway Mandiri Baileys
+    const localGatewayUrl = this.resolveLocalGatewayUrl(isProduction, provider);
+    if (localGatewayUrl) {
+      const localResult = await this.sendViaLocalGateway(localGatewayUrl, cleanPhone, messageText);
+      if (localResult) return localResult;
+    }
+
+    // Jika eksplisit memilih FlowKirim via WA_PROVIDER=flowkirim
+    if (provider === 'flowkirim') {
+      return this.sendViaFlowKirim(cleanPhone, messageText, { apiBase, apiToken, deviceId, sessionId });
+    }
+
+    // OPSI UTAMA (Default Production): WABLAS WhatsApp API Gateway
+    if (wablasToken) {
+      const wablasResult = await this.sendViaWablas(
+        cleanPhone,
+        messageText,
+        wablasDomain,
+        wablasToken,
+        wablasSecret
+      );
+      if (wablasResult.success) {
+        return wablasResult;
+      }
+
+      // Hanya fallback ke FlowKirim jika FlowKirim benar-benar terkonfigurasi lengkap;
+      // jika tidak, kembalikan pesan error asli Wablas agar tidak tertutup error FlowKirim.
+      if (isFlowKirimFullyConfigured) {
+        return this.sendViaFlowKirim(cleanPhone, messageText, { apiBase, apiToken, deviceId, sessionId });
+      }
+      return wablasResult;
+    }
+
+    // Di production tanpa WABLAS_API_TOKEN, jangan jatuh ke error FlowKirim kecuali FlowKirim terkonfigurasi penuh
+    if (isProduction) {
+      if (isFlowKirimFullyConfigured) {
+        return this.sendViaFlowKirim(cleanPhone, messageText, { apiBase, apiToken, deviceId, sessionId });
+      }
+      return {
+        success: false,
+        statusText: 'Wablas Belum Dikonfigurasi',
+        error:
+          'Gateway WhatsApp Wablas belum dikonfigurasi untuk production. Pastikan WABLAS_API_DOMAIN dan WABLAS_API_TOKEN telah diisi pada environment variable server.',
+        recipientPhone: cleanPhone,
+      };
+    }
+
+    // Non-production fallback: FlowKirim atau simulasi lokal jika belum ada token
+    return this.sendViaFlowKirim(cleanPhone, messageText, { apiBase, apiToken, deviceId, sessionId });
   }
 
   /**
@@ -325,7 +455,7 @@ export class WhatsAppService {
   }
 
   /**
-   * Mengirim notifikasi WhatsApp ke pelapor via FlowKirim REST API
+   * Mengirim notifikasi WhatsApp ke pelapor
    */
   public static async sendTicketNotification(payload: WhatsAppNotificationPayload): Promise<WhatsAppSendResult> {
     const messageText = payload.customMessage || this.buildTicketMessage(payload);
@@ -368,7 +498,7 @@ export class WhatsAppService {
   }
 
   /**
-   * Mengirim notifikasi penyelesaian konsultasi di Meja Operator via FlowKirim REST API
+   * Mengirim notifikasi penyelesaian konsultasi di Meja Operator
    */
   public static async sendOperatorConsultationNotification(payload: OperatorConsultationPayload): Promise<WhatsAppSendResult> {
     const messageText = this.buildOperatorConsultationMessage(payload);

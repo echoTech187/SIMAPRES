@@ -173,4 +173,15 @@ describe('PrismaComplaintRepository Integration Tests', () => {
     expect(list.length).toBe(1);
     expect(list[0].pelaporHp).toBe('081234567890');
   });
+
+  it('executeTransaction: applies default maxWait/timeout and forwards explicit transaction options', async () => {
+    const txSpy = vi.spyOn(prisma, '$transaction').mockResolvedValue('ok' as any);
+    const fn = vi.fn().mockResolvedValue('ok');
+
+    await repository.executeTransaction(fn);
+    expect(txSpy).toHaveBeenCalledWith(fn, { maxWait: 15000, timeout: 30000 });
+
+    await repository.executeTransaction(fn, { maxWait: 10000, timeout: 25000 });
+    expect(txSpy).toHaveBeenLastCalledWith(fn, { maxWait: 10000, timeout: 25000 });
+  });
 });

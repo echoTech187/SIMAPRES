@@ -19,7 +19,10 @@ export interface IComplaintRepository {
   getIkmStats(stationId?: number): Promise<IkmStats>;
   executeComplaintQuery?<T = any>(sqlOrStrings: TemplateStringsArray | string | unknown, ...params: unknown[]): Promise<T>;
   executeComplaintMutation?<T = any>(sql: string, ...params: unknown[]): Promise<T>;
-  executeTransaction?<T = any>(fn: (tx: any) => Promise<T>): Promise<T>;
+  executeTransaction?<T = any>(
+    fn: (tx: any) => Promise<T>,
+    options?: { maxWait?: number; timeout?: number }
+  ): Promise<T>;
   findMany?<T = any>(modelName: string, queryOptions?: unknown): Promise<T[]>;
   findUnique?<T = any>(modelName: string, queryOptions: unknown): Promise<T | null>;
   findFirst?<T = any>(modelName: string, queryOptions?: unknown): Promise<T | null>;

@@ -14,7 +14,10 @@ type PrismaModelArgs = Record<string, unknown>;
 export interface ComplaintRepositoryProxy {
   executeComplaintQuery?: (query: string | TemplateStringsArray, ...params: QueryParam[]) => Promise<unknown>;
   executeComplaintMutation?: (query: string, ...params: QueryParam[]) => Promise<unknown>;
-  executeTransaction?: <T>(fn: (tx: PrismaClient) => Promise<T>) => Promise<T>;
+  executeTransaction?: <T>(
+    fn: (tx: PrismaClient) => Promise<T>,
+    options?: { maxWait?: number; timeout?: number }
+  ) => Promise<T>;
   findMany?: (model: string, args?: PrismaModelArgs) => Promise<unknown[]>;
   findUnique?: (model: string, args: PrismaModelArgs) => Promise<unknown>;
   findFirst?: (model: string, args?: PrismaModelArgs) => Promise<unknown>;
@@ -40,7 +43,10 @@ export const prisma: PrismaClient = new Proxy({}, {
         repo.executeComplaintMutation?.(query, ...params);
     }
     if (prop === '$transaction') {
-      return (fn: (tx: PrismaClient) => Promise<unknown>) => repo.executeTransaction?.(fn);
+      return (
+        fn: (tx: PrismaClient) => Promise<unknown>,
+        options?: { maxWait?: number; timeout?: number }
+      ) => repo.executeTransaction?.(fn, options);
     }
     return {
       findMany: (args?: PrismaModelArgs) => repo.findMany?.(prop, args),

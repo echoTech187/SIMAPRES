@@ -465,11 +465,11 @@ export function usePersonilConsole({
     document.addEventListener('visibilitychange', handleWakeOrFocus);
     window.addEventListener('focus', handleWakeOrFocus);
 
-    // Real-time fallback heartbeat (60s) jika koneksi SSE sempat terputus
+    // Real-time fallback heartbeat (10s) jika koneksi SSE lintas-instance (mis. Vercel serverless) tidak menerima event
     const pollInterval = setInterval(() => {
       if (typeof document !== 'undefined' && document.hidden) return;
       loadData();
-    }, 60000);
+    }, 10000);
 
     return () => {
       if (watchId !== null && typeof navigator !== 'undefined' && navigator.geolocation) {

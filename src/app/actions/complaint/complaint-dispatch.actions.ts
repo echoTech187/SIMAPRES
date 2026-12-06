@@ -140,6 +140,9 @@ export async function quickAcceptComplaintDispatchAction(input: {
           notes: `Tugas diterima cepat melalui One-Tap Link WhatsApp oleh ${actorLabel}${partnerLabel ? ` & ${partnerLabel} (Regu Patroli)` : ''}. Status beralih ke MELUNCUR (DEPARTED). Timer eskalasi Mako dihentikan.`,
         },
       });
+    }, {
+      maxWait: 15000,
+      timeout: 30000,
     });
 
     safeRevalidatePath('/console');
@@ -523,22 +526,27 @@ export async function transferComplaintCrossJurisdictionAction(input: {
             ? `Tiket ditarik kembali ke Mako Asal (${targetStation.station_name}) karena kesatuan yurisdiksi sebelumnya tidak memberikan respon. Segera disposisikan ke personel lapangan internal.`
             : `Disposisi Lintas Wilayah: Dialihkan ke ${targetStation.station_name}. ${input.transferReason || ''}`,
         } as any,
-      }).catch(() => {});
+      });
+    }, {
+      maxWait: 15000,
+      timeout: 30000,
     });
 
-    // Invalidate micro-cache pelacakan agar tampilan warga langsung refresh seketika
+    // Invalidate micro-cache pelacakan & cache stasiun asal/tujuan agar dashboard langsung sinkron
     try {
       const { cacheInvalidate } = await import('@/infrastructure/cache/app-cache');
       const cleanTiket = (comp.nomor_tiket || '').replace(/^#+/, '').trim();
       if (cleanTiket) {
         cacheInvalidate(`tracking_${cleanTiket}`);
       }
-      cacheInvalidate('pawas_unified_data_60001');
-      cacheInvalidate('antrean_pawas_60001');
-      if (targetStation.id) {
-        cacheInvalidate(`pawas_unified_data_${targetStation.id}`);
-        cacheInvalidate(`antrean_pawas_${targetStation.id}`);
+      const { invalidatePawasUnifiedCache } = await import('@/app/actions/pawas.actions');
+      if (comp.station_id) {
+        await invalidatePawasUnifiedCache(comp.station_id);
       }
+      if (targetStation.id) {
+        await invalidatePawasUnifiedCache(targetStation.id);
+      }
+      await invalidatePawasUnifiedCache(60001);
     } catch (_) {}
 
     // Background Secondary Dispatcher ke Ka SPKT / Petugas Piket SPKT bertugas hari ini di Mako Tujuan
@@ -647,6 +655,12 @@ export async function acceptAndBroadcastCrossJurisdictionAction(input: {
 
     const acceptNotes = `[DISPOSISI LINTAS WILAYAH DITERIMA] Tiket: ${comp.nomor_tiket} | Kasus: ${comp.jenis_kejadian} | TKP: ${comp.tkp_alamat_teks} | Urgensi: ${comp.urgensi} | Penerima Tiket: ${actorName} (${actorRole} ${targetStationName}) | Pendisposisi Mako Asal: ${pendisposisiAsal} | Petugas Piket Hari Ini (${targetStationName}): ${dutyPiketText} | Waktu Masuk: ${waktuMasuk} | Waktu Diterima: ${waktuDiterima} | Status: DITERIMA_DAN_DISIARKAN_KE_PERSONIL | Sirine Mako dihentikan, tugas disiarkan terbuka ke seluruh personil dinas aktif ${targetStationName}.`;
 
+    const operationalUnits = await prisma.masterOperationalUnit.findMany({
+      where: { is_active: true },
+      select: { id: true },
+    });
+    const satuans = operationalUnits.length > 0 ? operationalUnits : [{ id: 1 }];
+
     await prisma.$transaction(async (tx) => {
       // 1. Status complaint beralih ke MENUNGGU (Tahap 1: Disiarkan ke Armada Patroli Mako Penerima)
       // Status baru beralih ke DIPROSES (Tahap 2) saat ada personel patroli Mako penerima yang mengklik Terima Tugas
@@ -673,35 +687,29 @@ export async function acceptAndBroadcastCrossJurisdictionAction(input: {
         },
       });
 
-      // 3. Bentuk siaran terbuka (open broadcast) ke seluruh master operational unit aktif Mako tujuan
-            const operationalUnits = await tx.masterOperationalUnit.findMany({
-              where: { is_active: true },
-            });
-            const satuans = operationalUnits.length > 0 ? operationalUnits : [{ id: 1 }];
-      
-            // Bersihkan antrean dispatch lama jika ada sisa, lalu siarkan ke unit aktif Mako tujuan
-            await tx.complaintDispatch.deleteMany({
-              where: { complaint_id: complaintIdBig },
-            }).catch(() => {});
-      
-            for (let i = 0; i < satuans.length; i++) {
-              const s = satuans[i];
-              await (tx as any).complaintDispatch.create({
-                data: {
-                  complaint_id: complaintIdBig,
-                  unit_id: s.id,
-                  officer_id: null, // Siaran terbuka bagi personel dinas aktif (belum diklaim)
-                  station_id: targetStationId, // Dinamis sesuai Mako tujuan
-                  is_primary_unit: i === 0,
-                  personnel_quota: 1, // Siapa cepat dia dapat (1 personel mengunci tiket)
-                  tactical_orders: `Siaran Terbuka Mako ${targetStationName}: Disposisi resmi diterima oleh ${actorName}. Respon cepat ke ${comp.tkp_alamat_teks}.`,
-                  dispatch_status_id: 1,
-                  dispatch_status: 'DISPATCHED',
-                  dispatched_at: now,
-                  escalation_deadline_at: null,
-                } as any,
-              });
-            }
+      // 3. Bersihkan antrean dispatch lama jika ada sisa, lalu siarkan serentak (batch) ke unit aktif Mako tujuan
+      await tx.complaintDispatch.deleteMany({
+        where: { complaint_id: complaintIdBig },
+      });
+
+      await tx.complaintDispatch.createMany({
+        data: satuans.map((s: { id: number }, i: number) => ({
+          complaint_id: complaintIdBig,
+          unit_id: s.id,
+          officer_id: null, // Siaran terbuka bagi personel dinas aktif (belum diklaim)
+          station_id: targetStationId, // Dinamis sesuai Mako tujuan
+          is_primary_unit: i === 0,
+          personnel_quota: 1, // Siapa cepat dia dapat (1 personel mengunci tiket)
+          tactical_orders: `Siaran Terbuka Mako ${targetStationName}: Disposisi resmi diterima oleh ${actorName}. Respon cepat ke ${comp.tkp_alamat_teks}.`,
+          dispatch_status_id: 1,
+          dispatch_status: 'DISPATCHED',
+          dispatched_at: now,
+          escalation_deadline_at: null,
+        })),
+      });
+    }, {
+      maxWait: 15000,
+      timeout: 30000,
     });
 
     try {
@@ -1025,15 +1033,13 @@ export async function acceptOfficerDispatchAction(input: {
 
       // Jika mode broadcast kuota 1 (siapa cepat dia dapat): bersihkan entri dispatch satuan lain yang belum terisi
       if (quota === 1 && unacceptedDispatch) {
-        try {
-          await tx.complaintDispatch.deleteMany({
-            where: {
-              complaint_id: complaintIdBig,
-              accepted_at: null,
-              id: { not: unacceptedDispatch.id },
-            },
-          });
-        } catch (_) {}
+        await tx.complaintDispatch.deleteMany({
+          where: {
+            complaint_id: complaintIdBig,
+            accepted_at: null,
+            id: { not: unacceptedDispatch.id },
+          },
+        });
       }
 
       // 6. Update status complaint menjadi 'DIPROSES' (id: 2) dan tahap = 2 (Persiapan Personil)
@@ -1161,6 +1167,9 @@ export async function ignoreOfficerDispatchAction(input: {
           action_lng: actionLng,
         },
       });
+    }, {
+      maxWait: 15000,
+      timeout: 30000,
     });
 
     // Invalidate cache

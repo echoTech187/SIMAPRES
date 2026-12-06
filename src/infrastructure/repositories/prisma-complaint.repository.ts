@@ -1512,8 +1512,14 @@ export class PrismaComplaintRepository implements IComplaintRepository {
     return await prisma.$executeRawUnsafe(sql, ...params);
   }
 
-  async executeTransaction<T>(fn: (tx: any) => Promise<T>): Promise<T> {
-    return await prisma.$transaction(fn);
+  async executeTransaction<T>(
+    fn: (tx: any) => Promise<T>,
+    options?: { maxWait?: number; timeout?: number }
+  ): Promise<T> {
+    return await prisma.$transaction(fn, {
+      maxWait: options?.maxWait ?? 15000,
+      timeout: options?.timeout ?? 30000,
+    });
   }
 
   private getModelDelegate(modelName: string): Record<string, Function> {
