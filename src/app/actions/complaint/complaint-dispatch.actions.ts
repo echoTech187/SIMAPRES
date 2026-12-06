@@ -469,7 +469,8 @@ export async function transferComplaintCrossJurisdictionAction(input: {
       return { success: false, error: 'Mako / Polres tujuan tidak valid atau tidak ditemukan dalam sistem.' };
     }
 
-    const previousStationName = comp.station?.station_name || 'Polres Pekalongan';
+    const previousStationName =
+      comp.station?.station_name || (auth.user as any)?.stationName || 'Polres Pekalongan';
     const targetDuty = await getActiveSpktDutyDetails(targetStation.id);
     const nowTime = new Date();
     const deadlineMinutes = getCrossJurisdictionTimeoutMinutes();

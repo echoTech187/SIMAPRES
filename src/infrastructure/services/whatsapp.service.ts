@@ -441,7 +441,7 @@ export class WhatsAppService {
    */
   public static buildTicketMessage(payload: WhatsAppNotificationPayload): string {
     const { polresName, appUrl: defaultAppUrl } = this.getApiConfig();
-    const headerStationName = this.sanitizePolresName(payload.stationName || polresName);
+    const headerStationName = polresName;
     const appUrl = (payload.appUrl || defaultAppUrl || 'http://localhost:3000').replace(/\/+$/, '');
     const cleanTiket = (payload.nomorTiket || '').replace(/^#+/, '').trim();
     const trackingToken = generateTrackingToken(cleanTiket);
@@ -480,7 +480,7 @@ export class WhatsAppService {
    */
   public static buildOperatorConsultationMessage(payload: OperatorConsultationPayload): string {
     const { polresName, appUrl: defaultAppUrl } = this.getApiConfig();
-    const headerStationName = this.sanitizePolresName(payload.stationName || polresName);
+    const headerStationName = polresName;
     const appUrl = (payload.appUrl || defaultAppUrl || 'http://localhost:3000').replace(/\/+$/, '');
     const cleanTiket = (payload.nomorTiket || '').replace(/^#+/, '').trim();
     const trackingToken = generateTrackingToken(cleanTiket);
@@ -524,7 +524,7 @@ export class WhatsAppService {
    */
   public static buildOfficerAlertMessage(payload: OfficerAlertPayload): string {
     const { polresName, appUrl: defaultAppUrl } = this.getApiConfig();
-    const headerStationName = this.sanitizePolresName(payload.stationName || polresName);
+    const headerStationName = polresName;
     const appUrl = (payload.appUrl || defaultAppUrl || 'http://localhost:3000').replace(/\/+$/, '');
     const cleanTiket = (payload.nomorTiket || '').replace(/^#+/, '').trim();
     const deadline = payload.deadlineMinutes || 3;
@@ -566,7 +566,7 @@ export class WhatsAppService {
    */
   public static buildPolsekNoticeMessage(payload: PolsekNoticePayload): string {
     const { polresName, appUrl: defaultAppUrl } = this.getApiConfig();
-    const headerStationName = this.sanitizePolresName(payload.stationName || polresName);
+    const headerStationName = polresName;
     const appUrl = (payload.appUrl || defaultAppUrl || 'http://localhost:3000').replace(/\/+$/, '');
     const cleanTiket = (payload.nomorTiket || '').replace(/^#+/, '').trim();
     const deadline = payload.deadlineMinutes || 3;

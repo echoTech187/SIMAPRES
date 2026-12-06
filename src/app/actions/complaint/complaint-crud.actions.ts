@@ -120,6 +120,17 @@ export async function createComplaintAction(input: CreateComplaintActionInput) {
     const token = generateTrackingToken(result.nomorTiket);
     const serialized = serializeBigInt(result.toJSON());
 
+    let resolvedStationName = input.stationName?.trim() || undefined;
+    if (!resolvedStationName) {
+      try {
+        const { getSession } = await import('@/lib/session');
+        const activeSession = await getSession();
+        if (activeSession?.stationName) {
+          resolvedStationName = activeSession.stationName;
+        }
+      } catch (_) {}
+    }
+
     // Otomatis kirim notifikasi WhatsApp resmi ke nomor pelapor via Domain Policy (non-blocking)
     ComplaintNotificationDispatcher.dispatchAsync(result.id, 'TICKET_CREATED', {
       nomorTiket: result.nomorTiket,
@@ -127,7 +138,7 @@ export async function createComplaintAction(input: CreateComplaintActionInput) {
       pelaporHp: cleanHp,
       jenisKejadian: cleanJenis,
       tkpAlamatTeks: cleanAlamat,
-      stationName: input.stationName || undefined,
+      stationName: resolvedStationName,
     });
 
     // Evaluasi AI Independen 5W+1H Standar Kedinasan Polri (Non-blocking Background Task)

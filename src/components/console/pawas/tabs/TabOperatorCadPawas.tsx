@@ -226,6 +226,7 @@ export default function TabOperatorCadPawas({
           deskripsiKejadian: rawForm.uraian,
           saluranLaporan: 'CALL_110',
           operatorId: session?.userId ? String(session.userId) : null,
+          stationName: userProfile?.stationName || (session as any)?.stationName || undefined,
         });
 
         if (!createRes.success || !createRes.data) {

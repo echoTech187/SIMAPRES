@@ -134,7 +134,7 @@ describe('WhatsAppService (Production Default: Wablas)', () => {
     );
   });
 
-  it('replaces legacy Jakarta Polres env name with Polres Pekalongan and respects explicit stationName', () => {
+  it('always uses Polres Pekalongan header for both intra-region and cross-jurisdiction WhatsApp messages and strips legacy Jakarta env', () => {
     process.env.NEXT_PUBLIC_POLRES_NAME = 'Polres Metro Jakarta Selatan';
 
     const fallbackMsg = WhatsAppService.buildTicketMessage({
@@ -146,12 +146,13 @@ describe('WhatsAppService (Production Default: Wablas)', () => {
     expect(fallbackMsg).not.toContain('JAKARTA');
 
     const stationMsg = WhatsAppService.buildTicketMessage({
-      nomorTiket: 'TICKET-1828088287',
-      pelaporNama: 'Bpk Ade',
+      nomorTiket: 'TICKET-1840226794',
+      pelaporNama: 'Bpk Ismail',
       pelaporHp: '087875856918',
       stationName: 'Polsek Gajahmungkur',
     });
-    expect(stationMsg).toContain('*POLSEK GAJAHMUNGKUR*');
+    expect(stationMsg).toContain('*POLRES PEKALONGAN*');
+    expect(stationMsg).not.toContain('GAJAHMUNGKUR');
     expect(stationMsg).not.toContain('JAKARTA');
   });
 });
